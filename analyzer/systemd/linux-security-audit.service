@@ -1,0 +1,12 @@
+# /etc/systemd/system/linux-security-audit.service
+[Unit]
+Description=Linux Security Audit
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/linux-security-audit
+ExecStart=/bin/bash /opt/linux-security-audit/scheduled-audit.sh
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
