@@ -10,7 +10,7 @@ Schema version: 1
 | Field | Type | Description |
 |---|---|---|
 | schema_version | int | Schema version, currently 1 |
-| raw | string | Original log line decoded using lossy UTF-8 |
+| raw | string | Original log line without the trailing newline, decoded using lossy UTF-8 |
 | line_hash | string | SHA-256 hexadecimal hash of the raw UTF-8 string |
 | occurrence | int | Occurrence number of an identical line within the file, starting at 1 |
 

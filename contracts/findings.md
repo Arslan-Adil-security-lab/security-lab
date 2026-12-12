@@ -50,4 +50,4 @@ Schema version: 1
 
 ## Example
 
-{"schema_version":1,"scan_id":"3f2b9c1e-7a4d-4c2e-9b1a-0d5e6f7a8b9c","host":"target","scanned_at":"2026-12-09T14:10:00Z","check_id":"ssh.password_auth","status":"PASS","detail":"password authentication is disabled","subject":""}
+{"schema_version":1,"scan_id":"3f2b9c1e-7a4d-4c2e-9b1a-0d5e6f7a8b9c","host":"target","scanned_at":"2026-12-09T14:10:00Z","check_id":"ssh.password_auth","status":"PASS","detail":"SSH password authentication is disabled","subject":""}

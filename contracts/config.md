@@ -33,5 +33,5 @@ Format: KEY=VALUE
 - install.sh must not overwrite an existing lsa.env file.
 - Never commit the actual lsa.env file.
 - Configuration contract changes require approval from both contributors.
-o
+
 
