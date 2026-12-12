@@ -1,0 +1,6 @@
+- `security-status.sh` collects firewall, SSH configuration and listening port data.
+- `analyzer.py` reads the report and prints security findings.
+- `compare.py` compares current firewall rules with a baseline report.
+- `scheduled-audit.sh` runs data collection, analysis and firewall comparison.
+- `systemd/linux-security-audit.service` runs the scheduled audit as root.
+- `systemd/linux-security-audit.timer` schedules automatic audit runs.

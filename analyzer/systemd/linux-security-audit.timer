@@ -1,0 +1,11 @@
+# /etc/systemd/system/linux-security-audit.timer
+[Unit]
+Description=Run Linux Security Audit Every 30 Minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+Unit=linux-security-audit.service
+
+[Install]
+WantedBy=timers.target
