@@ -1,250 +1,238 @@
+import argparse
+import json
+import os
 import sys
 
-report_path = sys.argv[1] if len(sys.argv) > 1 else "reports/security-status.txt"
 
-report = {}
-listening_ports = []
-ufw_rules = []
-
-reading_ports = False
-reading_ufw = False
-
-# Read the security report
-try:
-    with open(report_path, "r") as file:
+def read_report(path):
+    report = {}
+    ports = []
+    rules = []
+    section = None
+    with open(path, "r") as file:
         for line in file:
             line = line.strip()
-
-            # Listening Ports section
             if line == "=== LISTENING_PORTS_BEGIN ===":
-                reading_ports = True
-                continue
-
-            if line == "=== LISTENING_PORTS_END ===":
-                reading_ports = False
-                continue
-
-            if reading_ports:
+                section = "ports"
+            elif line == "=== UFW_RULES_BEGIN ===":
+                section = "rules"
+            elif line in ("=== LISTENING_PORTS_END ===", "=== UFW_RULES_END ==="):
+                section = None
+            elif section == "ports":
                 if line and not line.startswith("Netid"):
-                    listening_ports.append(line)
-                continue
-
-            # UFW Rules section
-            if line == "=== UFW_RULES_BEGIN ===":
-                reading_ufw = True
-                continue
-
-            if line == "=== UFW_RULES_END ===":
-                reading_ufw = False
-                continue
-
-            if reading_ufw:
+                    ports.append(line)
+            elif section == "rules":
                 if line:
-                    ufw_rules.append(line)
-                continue
-
-            # Key-Value data
-            if "=" in line:
+                    rules.append(line)
+            elif "=" in line:
                 key, value = line.split("=", 1)
                 report[key] = value
-
-except FileNotFoundError:
-    print(f"[ERROR] Report file not found: {report_path}")
-    sys.exit(1)
-
-except PermissionError:
-    print(f"[ERROR] Permission denied: {report_path}")
-    sys.exit(1)
+    return report, ports, rules
 
 
-# Display collected data
-print("=== Security Report ===")
-print(report)
-print("Firewall status:", report.get("FIREWALL_STATUS", "UNKNOWN"))
+def finding(report, check_id, status, detail, subject=""):
+    return {
+        "schema_version": 1,
+        "scan_id": report.get("SCAN_ID", ""),
+        "host": report.get("HOSTNAME", ""),
+        "scanned_at": report.get("AUDIT_TIME", ""),
+        "check_id": check_id,
+        "status": status,
+        "detail": detail,
+        "subject": subject,
+    }
 
 
-# Firewall Security Check
-print("=== Firewall Security Check ===")
-
-status = report.get("FIREWALL_STATUS", "ERROR")
-
-if status == "PASS":
-    print("[PASS] Firewall is active")
-elif status == "WARNING":
-    print("[WARNING] Firewall is inactive")
-else:
-    print("[ERROR] Firewall status could not be verified")
-
-
-# SSH Security Checks
-print("=== SSH Security Checks ===")
-
-if report.get("SSH_CONFIG_STATUS") != "OK":
-    print("[ERROR] SSH configuration could not be verified")
-else:
-    password_auth = report.get("SSH_PASSWORD_AUTH")
-    public_key_auth = report.get("SSH_PUBLIC_KEY_AUTH")
-    root_login = report.get("SSH_ROOT_LOGIN")
-
-    if password_auth == "no":
-        print("[PASS] SSH password authentication is disabled")
-    elif password_auth == "yes":
-        print("[WARNING] SSH password authentication is enabled")
-    else:
-        print("[ERROR] SSH password authentication status is unknown")
-
-    if public_key_auth == "yes":
-        print("[PASS] SSH public key authentication is enabled")
-    elif public_key_auth == "no":
-        print("[WARNING] SSH public key authentication is disabled")
-    else:
-        print("[ERROR] SSH public key authentication status is unknown")
-
-    if root_login == "no":
-        print("[PASS] SSH root login is disabled")
-    elif root_login == "prohibit-password":
-        print("[REVIEW] Root login is restricted to non-password authentication")
-    elif root_login == "yes":
-        print("[WARNING] SSH root login is allowed")
-    else:
-        print("[ERROR] SSH root login policy requires inspection")
+def check_firewall(report):
+    status = report.get("FIREWALL_STATUS", "ERROR")
+    messages = {
+        "PASS": "Firewall is active",
+        "WARNING": "Firewall is inactive",
+        "ERROR": "Firewall status could not be verified",
+    }
+    if status not in messages:
+        status = "ERROR"
+    return [finding(report, "fw.status", status, messages[status])]
 
 
-# Listening Ports Analysis
-print("=== Listening Ports Analysis ===")
-
-for port in listening_ports:
-    fields = port.split()
-
-    if len(fields) < 5:
-        print("[ERROR] Invalid port record:", port)
-        continue
-
-    local_address = fields[4]
-
-    if local_address.startswith("0.0.0.0:"):
-        print("[REVIEW] Listening on all IPv4 interfaces:", local_address)
-
-    elif local_address.startswith("[::]:"):
-        print("[REVIEW] Listening on all IPv6 interfaces:", local_address)
-
-    elif local_address.startswith("127."):
-        print("[INFO] IPv4 loopback listener:", local_address)
-
-    elif local_address.startswith("[::1]:"):
-        print("[INFO] IPv6 loopback listener:", local_address)
-
-    else:
-        print("[INFO] Specific interface listener:", local_address)
+def check_ssh(report):
+    if report.get("SSH_CONFIG_STATUS") != "OK":
+        return [finding(report, "collect.integrity", "ERROR", "SSH configuration could not be verified", "sshd")]
+    checks = [
+        ("ssh.password_auth", "SSH_PASSWORD_AUTH", {
+            "no": ("PASS", "SSH password authentication is disabled"),
+            "yes": ("WARNING", "SSH password authentication is enabled"),
+        }, "SSH password authentication status is unknown"),
+        ("ssh.pubkey_auth", "SSH_PUBLIC_KEY_AUTH", {
+            "yes": ("PASS", "SSH public key authentication is enabled"),
+            "no": ("WARNING", "SSH public key authentication is disabled"),
+        }, "SSH public key authentication status is unknown"),
+        ("ssh.root_login", "SSH_ROOT_LOGIN", {
+            "no": ("PASS", "SSH root login is disabled"),
+            "prohibit-password": ("REVIEW", "Root login is restricted to non-password authentication"),
+            "yes": ("WARNING", "SSH root login is allowed"),
+        }, "SSH root login policy requires inspection"),
+    ]
+    results = []
+    for check_id, key, values, error in checks:
+        status, detail = values.get(report.get(key), ("ERROR", error))
+        results.append(finding(report, check_id, status, detail))
+    return results
 
 
-# SSH Port Exposure Check
-print("=== SSH Port Exposure Check ===")
-
-ssh_listeners = []
-
-for port in listening_ports:
-    fields = port.split()
-
-    if len(fields) < 5:
-        continue
-
-    protocol = fields[0]
-    local_address = fields[4]
-
-    if protocol == "tcp" and local_address.endswith(":22"):
-        ssh_listeners.append(local_address)
-
-if not ssh_listeners:
-    print("[WARNING] No TCP port 22 listener detected")
-else:
-    for address in ssh_listeners:
-        if address.startswith("0.0.0.0:") or address.startswith("[::]:"):
-            print(f"[REVIEW] SSH listens on all interfaces: {address}")
+def check_ports(report, ports):
+    if report.get("PORTS_STATUS") != "OK":
+        return [finding(report, "collect.integrity", "ERROR", "Listening ports could not be collected", "ss")]
+    results = []
+    for port in ports:
+        fields = port.split()
+        if len(fields) < 5:
+            results.append(finding(report, "collect.integrity", "ERROR", f"Invalid port record: {port}", port))
+            continue
+        protocol, address = fields[0], fields[4]
+        if address.startswith("0.0.0.0:"):
+            status, detail = "REVIEW", "Listening on all IPv4 interfaces:"
+        elif address.startswith("[::]:"):
+            status, detail = "REVIEW", "Listening on all IPv6 interfaces:"
+        elif address.startswith("127."):
+            status, detail = "INFO", "IPv4 loopback listener:"
+        elif address.startswith("[::1]:"):
+            status, detail = "INFO", "IPv6 loopback listener:"
         else:
-            print(f"[INFO] SSH listener: {address}")
+            status, detail = "INFO", "Specific interface listener:"
+        results.append(finding(report, "port.listener", status, f"{detail} {address}", f"{protocol} {address}"))
+    return results
 
 
-# Firewall Rules Analysis
-print("=== Firewall Rules Analysis ===")
+def check_ssh_exposure(report, ports, ssh_port):
+    if report.get("PORTS_STATUS") != "OK":
+        return []
+    results = []
+    for port in ports:
+        fields = port.split()
+        if len(fields) < 5 or fields[0] != "tcp":
+            continue
+        address = fields[4]
+        if not address.endswith(f":{ssh_port}"):
+            continue
+        if address.startswith(("0.0.0.0:", "[::]:")):
+            status, detail = "REVIEW", f"SSH listens on all interfaces: {address}"
+        else:
+            status, detail = "INFO", f"SSH listener: {address}"
+        results.append(finding(report, "ssh.exposure", status, detail, address))
+    if not results:
+        results.append(finding(report, "ssh.exposure", "WARNING", f"No TCP port {ssh_port} listener detected"))
+    return results
 
-if not ufw_rules:
-    print("[ERROR] No UFW rules data found in report")
-else:
-    for rule in ufw_rules:
-        print(rule)
 
-print("=== SSH Firewall Rule Details ===")
+def ssh_rule_details(rules, ssh_port):
+    return [rule.split() for rule in rules if len(rule.split()) == 6
+            and rule.split()[:2] == [f"{ssh_port}/tcp", "on"]]
 
-ssh_rules = []
 
-for rule in ufw_rules:
-    fields = rule.split()
+def check_rule_format(report, details):
+    if details:
+        return []
+    return [finding(report, "fw.ssh_rule_format", "REVIEW", "No SSH rule matching the expected format")]
 
-    if len(fields) == 6 and fields[0] == "22/tcp":
-        if fields[1] == "on":
-            port = fields[0]
-            interface = fields[2]
-            action = fields[3] + " " + fields[4]
-            source_ip = fields[5]
 
-            ssh_rules.append(rule)
+def check_ssh_firewall(report, rules, ssh_port, allowed_sources):
+    targets = {str(ssh_port), f"{ssh_port}/tcp"}
+    if ssh_port == 22:
+        targets.add("OpenSSH")
+    sources = []
+    for rule in rules:
+        fields = rule.split()
+        if not fields or fields[0] not in targets or "ALLOW" not in fields or "IN" not in fields:
+            continue
+        index = fields.index("IN") + 1
+        sources.append(fields[index] if index < len(fields) else "")
+    default_deny = any("Default:" in rule and "deny (incoming)" in rule for rule in rules)
+    if report.get("FIREWALL_STATUS") != "PASS":
+        status, detail = "ERROR", "Active firewall not verified"
+    elif any(source in ("Anywhere", "0.0.0.0/0", "::/0") for source in sources):
+        status, detail = "WARNING", "Broad SSH access rule detected"
+    elif any(source not in allowed_sources for source in sources):
+        status, detail = "REVIEW", "Additional SSH allow rule requires inspection"
+    elif not default_deny:
+        status, detail = "REVIEW", "Default incoming deny policy not verified"
+    elif not sources:
+        status, detail = "REVIEW", "No explicit SSH allow rule detected"
+    else:
+        status, detail = "PASS", "Expected restricted SSH rule detected"
+    return [finding(report, "fw.ssh_rule", status, detail)]
 
-            print("Port:", port)
-            print("Interface:", interface)
-            print("Action:", action)
-            print("Source IP:", source_ip)
 
-if not ssh_rules:
-    print("[REVIEW] No SSH rule matching the expected format")
+def analyze(report, ports, rules, ssh_port, allowed_sources):
+    findings = []
+    seen = set()
 
-print("=== SSH Firewall Security Assessment ===")
+    def emit(records):
+        for record in records:
+            key = (record["scan_id"], record["check_id"], record["subject"])
+            if key not in seen:
+                seen.add(key)
+                findings.append(record)
+                print(f'[{record["status"]}] {record["detail"]}')
 
-ssh_allow_rules = []
-broad_access = False
-unknown_rules = False
+    print("=== Security Report ===")
+    print(report)
+    print("Firewall status:", report.get("FIREWALL_STATUS", "UNKNOWN"))
+    print("=== Firewall Security Check ===")
+    emit(check_firewall(report))
+    print("=== SSH Security Checks ===")
+    emit(check_ssh(report))
+    print("=== Listening Ports Analysis ===")
+    emit(check_ports(report, ports))
+    print("=== SSH Port Exposure Check ===")
+    emit(check_ssh_exposure(report, ports, ssh_port))
+    print("=== Firewall Rules Analysis ===")
+    if report.get("UFW_RULES_STATUS") != "OK" or not rules:
+        emit([finding(report, "collect.integrity", "ERROR", "No UFW rules data found in report", "ufw")])
+    else:
+        for rule in rules:
+            print(rule)
+        print("=== SSH Firewall Rule Details ===")
+        details = ssh_rule_details(rules, ssh_port)
+        for fields in details:
+            print("Port:", fields[0])
+            print("Interface:", fields[2])
+            print("Action:", fields[3] + " " + fields[4])
+            print("Source IP:", fields[5])
+        emit(check_rule_format(report, details))
+        print("=== SSH Firewall Security Assessment ===")
+        assessment = check_ssh_firewall(report, rules, ssh_port, allowed_sources)
+        emit(assessment)
+        if assessment[0]["status"] == "PASS":
+            print("[INFO] Source IP:", ",".join(sorted(allowed_sources)))
+            print("[INFO] Default incoming policy: deny")
+    return findings
 
-for rule in ufw_rules:
-    fields = rule.split()
 
-    if not fields:
-        continue
+def main():
+    parser = argparse.ArgumentParser()
+    report_dir = os.environ.get("LSA_REPORT_DIR", "/var/lib/linux-security-audit/reports")
+    parser.add_argument("report", nargs="?", default=os.path.join(report_dir, "security-status.txt"))
+    parser.add_argument("--jsonl")
+    args = parser.parse_args()
+    try:
+        ssh_port = int(os.environ.get("LSA_SSH_PORT", "22"))
+        if not 1 <= ssh_port <= 65535:
+            raise ValueError("Invalid LSA_SSH_PORT")
+        allowed_sources = {source.strip() for source in os.environ.get("LSA_ALLOWED_SSH_SOURCES", "").split(",") if source.strip()}
+        report, ports, rules = read_report(args.report)
+        if args.jsonl and not all(report.get(key) for key in ("SCAN_ID", "HOSTNAME", "AUDIT_TIME")):
+            raise ValueError("Missing scan metadata")
+        findings = analyze(report, ports, rules, ssh_port, allowed_sources)
+        if args.jsonl:
+            with open(args.jsonl, "a") as file:
+                for record in findings:
+                    file.write(json.dumps(record) + "\n")
+    except (OSError, ValueError) as error:
+        print(f"[ERROR] {error}", file=sys.stderr)
+        return 1
+    return 0
 
-    if fields[0] not in ("22/tcp", "22", "22/tcp (v6)", "OpenSSH", "OpenSSH (v6)"):
-        continue
 
-    if "ALLOW" not in fields or "IN" not in fields:
-        continue
-
-    ssh_allow_rules.append(rule)
-
-    if "Anywhere" in rule or "0.0.0.0/0" in rule or "::/0" in rule:
-        broad_access = True
-
-    elif "10.0.2.2" not in fields:
-        unknown_rules = True
-
-default_deny = any(
-    "Default:" in rule and "deny (incoming)" in rule
-    for rule in ufw_rules
-)
-
-if report.get("FIREWALL_STATUS") != "PASS":
-    print("[ERROR] Active firewall not verified")
-
-elif broad_access:
-    print("[WARNING] Broad SSH access rule detected")
-
-elif unknown_rules:
-    print("[REVIEW] Additional SSH allow rule requires inspection")
-
-elif not default_deny:
-    print("[REVIEW] Default incoming deny policy not verified")
-
-elif not ssh_allow_rules:
-    print("[REVIEW] No explicit SSH allow rule detected")
-
-else:
-    print("[PASS] Expected restricted SSH rule detected")
-    print("[INFO] Source IP: 10.0.2.2")
-    print("[INFO] Default incoming policy: deny")
+if __name__ == "__main__":
+    sys.exit(main())
