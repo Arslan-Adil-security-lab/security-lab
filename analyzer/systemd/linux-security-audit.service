@@ -6,6 +6,7 @@ Description=Linux Security Audit
 Type=oneshot
 User=root
 WorkingDirectory=/opt/linux-security-audit
+EnvironmentFile=/etc/linux-security-audit/lsa.env
 ExecStart=/bin/bash /opt/linux-security-audit/scheduled-audit.sh
 StandardOutput=journal
 StandardError=journal
