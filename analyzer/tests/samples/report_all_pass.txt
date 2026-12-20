@@ -1,0 +1,19 @@
+SCAN_ID=3f2b9c1e-7a4d-4c2e-9b1a-0d5e6f7a8b9c
+HOSTNAME=target
+AUDIT_TIME=2026-12-09T14:10:00Z
+FIREWALL_STATUS=PASS
+SSH_CONFIG_STATUS=OK
+SSH_PASSWORD_AUTH=no
+SSH_PUBLIC_KEY_AUTH=yes
+SSH_ROOT_LOGIN=no
+PORTS_STATUS=OK
+=== LISTENING_PORTS_BEGIN ===
+Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port
+ tcp LISTEN 0 128 127.0.0.1:22 0.0.0.0:*
+=== LISTENING_PORTS_END ===
+UFW_RULES_STATUS=OK
+=== UFW_RULES_BEGIN ===
+Status: active
+Default: deny (incoming), allow (outgoing)
+22/tcp on eth0 ALLOW IN 203.0.113.45
+=== UFW_RULES_END ===
